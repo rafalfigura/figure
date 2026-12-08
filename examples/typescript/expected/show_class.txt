@@ -6,8 +6,8 @@ fields
   status: Status
   private items: Item[]
 methods
-  Cart.add(item: Item): void
-  Cart.total(): number
-  private Cart.sum(): number   [no doc]
-  Cart.[Symbol.iterator](): Iterator<Item>
+  Cart.add(item: Item): void   13-16
+  Cart.total(): number   18-21
+  private Cart.sum(): number   [no doc]   23-25
+  Cart.[Symbol.iterator](): Iterator<Item>   27-30
 used by       src/index.ts:5 · src/ui/view.tsx:6

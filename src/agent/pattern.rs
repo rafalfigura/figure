@@ -8,11 +8,10 @@
 use crate::index::Index;
 use crate::lang;
 
-use super::guard::Place;
-
-/// A block message when every alternative of `pattern` names a symbol of the crate.
-pub fn symbol_search(at: &Place, pattern: &str, how: &str) -> Option<String> {
-    let keywords = lang::adapter(at.index.language).map_or(&[][..], |a| a.keywords());
+/// A block message when every alternative of `pattern` names a symbol of one of `indexes`
+/// (the packages the search covers).
+pub fn symbol_search(indexes: &[&Index], pattern: &str, how: &str) -> Option<String> {
+    let keywords = lang::adapter(indexes.first()?.language).map_or(&[][..], |a| a.keywords());
     let mut hints = Vec::new();
     for alt in pattern.split("\\|").flat_map(|a| a.split('|')) {
         let names: Vec<String> = identifiers(alt)
@@ -22,12 +21,12 @@ pub fn symbol_search(at: &Place, pattern: &str, how: &str) -> Option<String> {
         let [name] = names.as_slice() else {
             return None;
         };
-        hints.push(symbol_hint(at.index, name)?);
+        hints.push(indexes.iter().find_map(|index| symbol_hint(index, name))?);
     }
     hints.dedup();
     Some(format!(
         "figure guard: `{how} {pattern}` searches for code figure has resolved. Use:\n{}\n\
-         grep is for text that is not a symbol (a string literal, a log message).\n",
+         For text that is not a symbol (a string literal, a log message): figure find <text>.\n",
         hints.join("\n")
     ))
 }

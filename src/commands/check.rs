@@ -5,7 +5,7 @@ use crate::changes::ChangeSet;
 use crate::commands::howto;
 use crate::commands::links::{Resolved, resolve_link};
 use crate::docs::{self, Link};
-use crate::index::{Index, slash};
+use crate::index::Index;
 use crate::model::{ItemKind, ModPath, Vis};
 use crate::render::{Out, count};
 
@@ -47,7 +47,7 @@ pub fn run(index: &Index, scope: &ModPath, changes: Option<&ChangeSet>) -> Repor
     let no_module_doc: Vec<String> = needs_module_doc
         .iter()
         .filter(|(_, f)| docs::summary(&f.module_doc).is_none())
-        .map(|(_, f)| slash(&f.path))
+        .map(|(_, f)| index.shown(&f.path))
         .collect();
     out.field(
         "module docs",
@@ -73,7 +73,7 @@ pub fn run(index: &Index, scope: &ModPath, changes: Option<&ChangeSet>) -> Repor
                 .map(move |i| {
                     let name = format!(
                         "{}:{} {} {}",
-                        slash(&f.path),
+                        index.shown(&f.path),
                         i.decl_line,
                         i.kind.keyword(),
                         index.qualified(i)
@@ -132,7 +132,7 @@ pub fn run(index: &Index, scope: &ModPath, changes: Option<&ChangeSet>) -> Repor
                 let res = resolve_link(index, Some(file), &link, &topics, strict);
                 note(
                     res,
-                    format!("{}:{}", slash(&file.path), file.module_doc_line + n),
+                    format!("{}:{}", index.shown(&file.path), file.module_doc_line + n),
                     &link,
                 );
             }
@@ -143,7 +143,7 @@ pub fn run(index: &Index, scope: &ModPath, changes: Option<&ChangeSet>) -> Repor
                     let res = resolve_link(index, Some(file), &link, &topics, false);
                     note(
                         res,
-                        format!("{}:{}", slash(&file.path), item.start_line + n),
+                        format!("{}:{}", index.shown(&file.path), item.start_line + n),
                         &link,
                     );
                 }
@@ -173,7 +173,7 @@ pub fn run(index: &Index, scope: &ModPath, changes: Option<&ChangeSet>) -> Repor
     let syntax: Vec<String> = files
         .iter()
         .filter(|(_, f)| f.parse_errors)
-        .map(|(_, f)| slash(&f.path))
+        .map(|(_, f)| index.shown(&f.path))
         .collect();
     out.field(
         "syntax errors",

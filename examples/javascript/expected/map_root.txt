@@ -6,12 +6,7 @@ TREE
   cjs/  [no module doc] (2 files)
   esm/  [no module doc] (1 file)
 
-PUBLIC API
-## index.js
-  function run()
-      Runs both halves and returns the total.
-  export { slug } from './cjs/legacy.cjs'
-  export * from './esm/math.mjs'
+PUBLIC API    3 items in 1 file: figure map <module dir or file>, or figure map src --only api
 
 DEPENDENCIES
   external  lodash 1

@@ -2,7 +2,7 @@
 
 use crate::commands::links::{Resolved, resolve_link};
 use crate::docs::{self, parse_module_doc};
-use crate::index::{Index, slash};
+use crate::index::Index;
 use crate::model::FileIndex;
 use crate::render::{Out, aligned};
 
@@ -27,7 +27,7 @@ pub fn collect(index: &Index) -> Vec<Recipe> {
                 out.push(Recipe {
                     topic,
                     title: s.title.clone(),
-                    source: format!("{}:{line}", slash(&file.path)),
+                    source: format!("{}:{line}", index.shown(&file.path)),
                     lines: s.lines,
                     file: fi,
                 });
@@ -41,38 +41,50 @@ pub fn collect(index: &Index) -> Vec<Recipe> {
 pub fn run(index: &Index, topic: Option<&str>) -> Result<String, String> {
     let recipes = collect(index);
     let Some(topic) = topic else {
-        return Ok(list(&recipes));
+        return Ok(list(&recipes, |_| String::new()));
     };
-    let query = topic.to_lowercase();
-    let words: Vec<&str> = query.split_whitespace().collect();
-    let exact: Vec<&Recipe> = recipes.iter().filter(|r| r.topic == query).collect();
-    let matches: Vec<&Recipe> = if exact.is_empty() {
-        recipes
-            .iter()
-            .filter(|r| words.iter().all(|w| r.topic.contains(w)))
-            .collect()
-    } else {
-        exact
-    };
-    match matches.as_slice() {
-        [] => Err(format!(
-            "no recipe matches \"{topic}\" (figure howto lists them)"
-        )),
+    match matching(&recipes, topic).as_slice() {
+        [] => Err(no_match(topic)),
         [one] => Ok(render(index, one, &recipes)),
-        many => {
-            let names: Vec<String> = many
-                .iter()
-                .map(|r| format!("  {}  ({})", r.topic, r.source))
-                .collect();
-            Err(format!(
-                "\"{topic}\" matches several recipes:\n{}",
-                names.join("\n")
-            ))
-        }
+        many => Err(several(topic, many.iter().map(|r| r.source_line()))),
     }
 }
 
-fn list(recipes: &[Recipe]) -> String {
+/// The recipes `topic` names: the one with exactly that topic, else all that contain
+/// every word of it.
+pub fn matching<'a>(recipes: &'a [Recipe], topic: &str) -> Vec<&'a Recipe> {
+    let query = topic.to_lowercase();
+    let words: Vec<&str> = query.split_whitespace().collect();
+    let exact: Vec<&Recipe> = recipes.iter().filter(|r| r.topic == query).collect();
+    if !exact.is_empty() {
+        return exact;
+    }
+    recipes
+        .iter()
+        .filter(|r| words.iter().all(|w| r.topic.contains(w)))
+        .collect()
+}
+
+impl Recipe {
+    /// `  add a trap  (src/traps/mod.rs:5)`.
+    pub fn source_line(&self) -> String {
+        format!("  {}  ({})", self.topic, self.source)
+    }
+}
+
+/// The error for a topic no recipe matches.
+pub fn no_match(topic: &str) -> String {
+    format!("no recipe matches \"{topic}\" (figure howto lists them)")
+}
+
+/// The error for a topic several recipes match, listing `lines`.
+pub fn several(topic: &str, lines: impl Iterator<Item = String>) -> String {
+    let lines: Vec<String> = lines.collect();
+    format!("\"{topic}\" matches several recipes:\n{}", lines.join("\n"))
+}
+
+/// The recipe list; `label` adds a note after each recipe's source (its package).
+pub fn list(recipes: &[Recipe], label: impl Fn(&Recipe) -> String) -> String {
     let mut out = Out::default();
     out.line("RECIPES");
     if recipes.is_empty() {
@@ -87,7 +99,10 @@ fn list(recipes: &[Recipe]) -> String {
                 .map(|l| l.trim())
                 .find(|l| !l.is_empty())
                 .unwrap_or("");
-            (r.topic.clone(), format!("{}   {first}", r.source))
+            (
+                r.topic.clone(),
+                format!("{}{}   {first}", r.source, label(r)),
+            )
         })
         .collect();
     for l in aligned(&rows, "  ") {
@@ -96,7 +111,8 @@ fn list(recipes: &[Recipe]) -> String {
     out.finish()
 }
 
-fn render(index: &Index, recipe: &Recipe, all: &[Recipe]) -> String {
+/// One recipe with its links resolved; `all` are the recipes its `[[howto:..]]` links may name.
+pub fn render(index: &Index, recipe: &Recipe, all: &[Recipe]) -> String {
     let topics: Vec<String> = all.iter().map(|r| r.topic.clone()).collect();
     let file: Option<&FileIndex> = Some(&index.files[recipe.file]);
     let mut ok = 0;

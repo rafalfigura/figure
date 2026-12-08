@@ -6,24 +6,27 @@
 
 use crate::docs::parse_module_doc;
 use crate::graph::Graph;
-use crate::index::{Index, slash};
+use crate::index::Index;
 use crate::model::{FileIndex, Item, ItemKind, ModPath, Owner};
 use crate::relations;
 use crate::render::{Out, count, item_line};
 use crate::resolve::{Found, Target, resolve};
 
-/// Renders an item or a module.
-pub fn run(index: &Index, found: &Found) -> String {
+/// Field lists longer than this collapse to a count unless `--fields` is given.
+pub const MAX_FIELDS: usize = 12;
+
+/// Renders an item or a module; `fields` lists every field however many there are.
+pub fn run(index: &Index, found: &Found, fields: bool) -> String {
     match found {
         Found::Module(m) => module(index, m),
         Found::Item { file, item } => {
             let file = &index.files[*file];
-            item_manifest(index, file, &file.items[*item])
+            item_manifest(index, file, &file.items[*item], fields)
         }
     }
 }
 
-fn item_manifest(index: &Index, file: &FileIndex, item: &Item) -> String {
+fn item_manifest(index: &Index, file: &FileIndex, item: &Item, all_fields: bool) -> String {
     let mut out = Out::default();
     let mut head = vec![item.kind.keyword().to_string()];
     head.extend(relations::labels(index, file, item));
@@ -32,7 +35,7 @@ fn item_manifest(index: &Index, file: &FileIndex, item: &Item) -> String {
         index.qualified(item),
         head.join(" · "),
         index.mod_name(&file.module),
-        slash(&file.path),
+        index.shown(&file.path),
         item.start_line,
         item.end_line
     ));
@@ -46,13 +49,25 @@ fn item_manifest(index: &Index, file: &FileIndex, item: &Item) -> String {
         out.field("doc", "[no doc]");
     }
     if !item.fields.is_empty() {
-        out.line(match item.kind {
+        let label = match item.kind {
             ItemKind::Enum => "variants",
             ItemKind::Trait => "members",
             _ => "fields",
-        });
-        for f in &item.fields {
-            out.line(format!("  {f}"));
+        };
+        if all_fields || item.fields.len() <= MAX_FIELDS {
+            out.line(label);
+            for f in &item.fields {
+                out.line(format!("  {f}"));
+            }
+        } else {
+            out.field(
+                label,
+                format!(
+                    "{} (figure show {} --fields lists them)",
+                    item.fields.len(),
+                    index.qualified(item)
+                ),
+            );
         }
     }
     let methods: Vec<String> = index
@@ -64,7 +79,19 @@ fn item_manifest(index: &Index, file: &FileIndex, item: &Item) -> String {
                 .filter(|i| i.owner.as_deref() == Some(item.name.as_str()))
                 .map(move |i| (f, i))
         })
-        .map(|(f, i)| item_line(index, f, i))
+        .map(|(f, i)| {
+            let at = if f.path == file.path {
+                String::new()
+            } else {
+                format!("{}:", index.shown(&f.path))
+            };
+            format!(
+                "{}   {at}{}-{}",
+                item_line(index, f, i),
+                i.start_line,
+                i.end_line
+            )
+        })
         .collect();
     if !methods.is_empty() {
         out.line("methods");
@@ -154,7 +181,11 @@ fn callers_of(index: &Index, module: &ModPath, item: &Item) -> Vec<String> {
                     },
                     None => "(module)".into(),
                 };
-                found.push(format!("{caller} {}:{}", slash(&file.path), call.line));
+                found.push(format!(
+                    "{caller} {}:{}",
+                    index.shown(&file.path),
+                    call.line
+                ));
             }
         }
     }
@@ -221,7 +252,7 @@ fn users_of(index: &Index, module: &ModPath, name: &str) -> Vec<String> {
             lines.sort_unstable();
             lines.dedup();
             let lines: Vec<String> = lines.iter().map(usize::to_string).collect();
-            format!("{}:{}", slash(&index.files[f].path), lines.join(","))
+            format!("{}:{}", index.shown(&index.files[f].path), lines.join(","))
         })
         .collect()
 }
@@ -258,7 +289,7 @@ fn module(index: &Index, m: &ModPath) -> String {
     let items: Vec<&Item> = file.visible_items().collect();
     if !items.is_empty() {
         out.blank();
-        out.line(format!("ITEMS in {}", slash(&file.path)));
+        out.line(format!("ITEMS in {}", index.shown(&file.path)));
         for item in items {
             out.line(format!("  {}", item_line(index, file, item)));
             for l in &item.doc {

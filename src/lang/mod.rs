@@ -19,7 +19,7 @@
 pub mod rust;
 pub mod typescript;
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::index::Index;
 use crate::model::{FileIndex, ModPath};
@@ -44,6 +44,11 @@ pub trait LanguageAdapter: Sync {
     }
     /// Reads the manifest in `root` into a [`Project`].
     fn load_project(&self, root: &Path, config: Config) -> Result<Project, String>;
+    /// The member package directories when `dir` is a workspace root (a `Cargo.toml` with
+    /// `[workspace]`), sorted; `None` otherwise.
+    fn workspace_members(&self, _dir: &Path) -> Option<Vec<PathBuf>> {
+        None
+    }
 
     /// The module a file defines, from its path relative to the source root.
     /// `None` for files that are not part of the module tree.
@@ -62,6 +67,10 @@ pub trait LanguageAdapter: Sync {
         false
     }
 
+    /// How source in another package names package `name` (Rust: `-` becomes `_`).
+    fn package_ident(&self, name: &str) -> String {
+        name.to_string()
+    }
     /// How output names a module.
     fn module_name(&self, module: &[String]) -> String;
     /// How a dependency listing names a group of modules.

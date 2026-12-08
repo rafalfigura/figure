@@ -10,6 +10,10 @@
 //!   knows, pointing at `figure show` (who uses and calls it) or `figure deps --reverse`.
 //!   Case-insensitive searches are text searches and pass.
 //!
+//! Each path finds its own package (the nearest manifest above it), so the guard works from
+//! a workspace root as from inside a crate; a search above the packages covers every
+//! workspace member below it. Commands in replies name paths as seen from the agent's `cwd`.
+//!
 //! # Invariants
 //! - Anything else passes, and so does everything when no crate is found or parsing fails:
 //!   the guard only blocks what it can answer better.
@@ -20,10 +24,11 @@ use std::path::{Component, Path, PathBuf};
 use serde_json::Value;
 
 use super::pattern::symbol_search;
+use super::reply::{range, whole_file};
 use super::shell::{self, Simple};
-use crate::index::{Index, slash};
-use crate::model::{FileIndex, ItemKind};
-use crate::{lang, project};
+use crate::index::Index;
+use crate::model::FileIndex;
+use crate::{lang, project, workspace};
 
 /// Whole-file reads of indexed files up to this many lines pass.
 pub const WHOLE_FILE_LINES: usize = 100;
@@ -74,41 +79,43 @@ pub fn judge(input: &Value) -> Option<String> {
     if !relevant {
         return None;
     }
-    let root = project::find_root(&cwd)?;
-    let index = Index::build(project::load(&root).ok()?).ok()?;
-    let at = Place {
-        index: &index,
-        root: &root,
-        cwd: &cwd,
+    let mut at = Place {
+        cwd,
+        loaded: Vec::new(),
     };
     match tool {
         "Read" => {
-            let file = at.file(args["file_path"].as_str()?)?;
-            (file.lines > WHOLE_FILE_LINES).then(|| whole_file(file, "Read"))
+            let (index, file) = at.file(args["file_path"].as_str()?)?;
+            (file.lines > WHOLE_FILE_LINES).then(|| whole_file(index, file, "Read"))
         }
         "Grep" => {
             let path = args["path"].as_str().unwrap_or(".");
-            let other_language = args["glob"].as_str().is_some_and(|g| !at.names_language(g))
-                || args["type"].as_str().is_some_and(|t| !at.is_type(t));
-            (!other_language && at.covers(path))
-                .then(|| symbol_search(&at, args["pattern"].as_str()?, "Grep"))?
+            let found = at.covering(path);
+            let indexes: Vec<&Index> = found.iter().map(|&n| &at.loaded[n]).collect();
+            let other_language = indexes.first().is_some_and(|i| {
+                args["glob"].as_str().is_some_and(|g| !names_language(i, g))
+                    || args["type"]
+                        .as_str()
+                        .is_some_and(|t| !i.adapter().grep_types().contains(&t))
+            });
+            (!other_language && !indexes.is_empty())
+                .then(|| symbol_search(&indexes, args["pattern"].as_str()?, "Grep"))?
         }
         _ => shell::commands(args["command"].as_str()?)
             .iter()
-            .find_map(|c| bash(&at, c)),
+            .find_map(|c| bash(&mut at, c)),
     }
 }
 
-/// The crate and where the agent stands.
-pub struct Place<'a> {
-    pub index: &'a Index,
-    root: &'a Path,
-    cwd: &'a Path,
+/// Where the agent stands, and the packages its paths lie in, indexed as they come up.
+struct Place {
+    cwd: PathBuf,
+    loaded: Vec<Index>,
 }
 
-impl Place<'_> {
-    /// `arg` relative to the crate root, when it lies inside it.
-    fn rel(&self, arg: &str) -> Option<PathBuf> {
+impl Place {
+    /// `arg` made absolute against the agent's directory, `.` and `..` removed.
+    fn abs(&self, arg: &str) -> PathBuf {
         let mut abs = PathBuf::new();
         for c in self.cwd.join(arg).components() {
             match c {
@@ -119,55 +126,96 @@ impl Place<'_> {
                 c => abs.push(c),
             }
         }
-        abs.strip_prefix(self.root).ok().map(Path::to_path_buf)
+        abs
     }
 
-    /// The indexed file `arg` names.
-    fn file(&self, arg: &str) -> Option<&FileIndex> {
-        let rel = self.rel(arg)?;
-        self.index.files.iter().find(|f| f.path == rel)
+    /// Positions in `loaded` of the packages `dirs`, indexing those not seen yet.
+    fn load(&mut self, dirs: Vec<PathBuf>) -> Vec<usize> {
+        dirs.into_iter()
+            .filter_map(|dir| {
+                if let Some(n) = self.loaded.iter().position(|i| i.project.root == dir) {
+                    return Some(n);
+                }
+                let mut index = Index::build(project::load(&dir).ok()?).ok()?;
+                index.see_from(&self.cwd);
+                self.loaded.push(index);
+                Some(self.loaded.len() - 1)
+            })
+            .collect()
     }
 
-    /// True when `arg` is an indexed file or a directory holding some.
-    /// True when a glob or option value names files of the project's language.
-    fn names_language(&self, glob: &str) -> bool {
-        let adapter = self.index.adapter();
-        adapter.extensions().iter().any(|e| glob.contains(e))
+    /// The indexed file `arg` names, found from its own location, not the agent's.
+    fn file(&mut self, arg: &str) -> Option<(&Index, &FileIndex)> {
+        let abs = self.abs(arg);
+        let dir = workspace::locate(abs.parent()?).package?;
+        let n = *self.load(vec![dir]).first()?;
+        let index = &self.loaded[n];
+        let rel = abs.strip_prefix(&index.project.root).ok()?;
+        Some((index, index.files.iter().find(|f| f.path == rel)?))
     }
 
-    /// True when a ripgrep `--type` covers the project's language.
-    fn is_type(&self, name: &str) -> bool {
-        self.index.adapter().grep_types().contains(&name)
-    }
-
-    fn covers(&self, arg: &str) -> bool {
-        self.rel(arg)
-            .is_some_and(|rel| self.index.files.iter().any(|f| f.path.starts_with(&rel)))
+    /// The packages with indexed files at or below `arg`: the package around it, or every
+    /// workspace member below it when `arg` is above the packages.
+    fn covering(&mut self, arg: &str) -> Vec<usize> {
+        let abs = self.abs(arg);
+        let found = workspace::locate(&abs);
+        let dirs = match (found.package, found.workspace) {
+            (Some(p), _) => vec![p],
+            (None, Some(ws)) => ws
+                .members
+                .into_iter()
+                .filter(|m| m.starts_with(&abs))
+                .collect(),
+            (None, None) => Vec::new(),
+        };
+        let loaded = self.load(dirs);
+        loaded
+            .into_iter()
+            .filter(|&n| {
+                let index = &self.loaded[n];
+                let rel = abs
+                    .strip_prefix(&index.project.root)
+                    .unwrap_or(Path::new(""));
+                index.files.iter().any(|f| f.path.starts_with(rel))
+            })
+            .collect()
     }
 }
 
+/// True when a glob or option value names files of `index`'s language.
+fn names_language(index: &Index, glob: &str) -> bool {
+    index
+        .adapter()
+        .extensions()
+        .iter()
+        .any(|e| glob.contains(e))
+}
+
 /// The verdict on one simple shell command.
-fn bash(at: &Place, cmd: &Simple) -> Option<String> {
+fn bash(at: &mut Place, cmd: &Simple) -> Option<String> {
     let program = cmd.program.as_str();
     if PAGERS.contains(&program) {
-        let file = cmd
+        return cmd
             .args
             .iter()
             .filter(|a| !a.starts_with('-'))
-            .find_map(|a| at.file(a).filter(|f| f.lines > WHOLE_FILE_LINES))?;
-        return Some(whole_file(file, program));
+            .find_map(|a| {
+                let (index, file) = at.file(a)?;
+                (file.lines > WHOLE_FILE_LINES).then(|| whole_file(index, file, program))
+            });
     }
     if program == "sed" {
         if !cmd.args.iter().any(|a| a == "-n") || cmd.args.iter().any(|a| a.starts_with("-i")) {
             return None;
         }
-        let file = cmd
+        let (from, to) = cmd.args.iter().find_map(|a| sed_range(a))?;
+        let arg = cmd
             .args
             .iter()
             .filter(|a| !a.starts_with('-'))
-            .find_map(|a| at.file(a))?;
-        let (from, to) = cmd.args.iter().find_map(|a| sed_range(a))?;
-        return Some(range(file, from, to.min(file.lines)));
+            .find(|a| at.file(a).is_some())?;
+        let (index, file) = at.file(arg)?;
+        return Some(range(index, file, from, to.min(file.lines)));
     }
     if GREPS.contains(&program) {
         let short = |c: char| {
@@ -183,16 +231,26 @@ fn bash(at: &Place, cmd: &Simple) -> Option<String> {
             || short('r')
             || short('R')
             || cmd.args.iter().any(|a| a == "--recursive");
-        let own_language = !cmd.args.iter().any(|a| {
-            (a.starts_with("--include") || a.starts_with("--glob") || a.starts_with("-g"))
-                && !at.names_language(a)
-        });
-        let in_crate = if paths.is_empty() {
-            recursive && !cmd.piped && at.covers(".")
+        let found: Vec<usize> = if paths.is_empty() {
+            if recursive && !cmd.piped {
+                at.covering(".")
+            } else {
+                Vec::new()
+            }
         } else {
-            paths.iter().any(|p| at.covers(p))
+            let mut all: Vec<usize> = paths.iter().flat_map(|p| at.covering(p)).collect();
+            all.sort_unstable();
+            all.dedup();
+            all
         };
-        return (in_crate && own_language).then(|| symbol_search(at, &pattern?, program))?;
+        let indexes: Vec<&Index> = found.iter().map(|&n| &at.loaded[n]).collect();
+        let own_language = indexes.first().is_some_and(|i| {
+            !cmd.args.iter().any(|a| {
+                (a.starts_with("--include") || a.starts_with("--glob") || a.starts_with("-g"))
+                    && !names_language(i, a)
+            })
+        });
+        return own_language.then(|| symbol_search(&indexes, &pattern?, program))?;
     }
     None
 }
@@ -202,54 +260,4 @@ fn sed_range(script: &str) -> Option<(usize, usize)> {
     let body = script.strip_suffix('p')?;
     let (a, b) = body.split_once(',').unwrap_or((body, body));
     Some((a.trim().parse().ok()?, b.trim().parse().ok()?))
-}
-
-fn whole_file(file: &FileIndex, how: &str) -> String {
-    let path = slash(&file.path);
-    let mut msg = format!(
-        "figure guard: `{how}` of all of {path} ({} lines). Read only the item you need.\n\
-         `figure map {path}` says what each item is for, `figure show <item>` its contract.\n\
-         Then Read its lines (offset = start, limit = end - start + 1):\n",
-        file.lines
-    );
-    msg.push_str(&items_between(file, 1, file.lines));
-    msg.push_str("A Read with offset and limit always passes (e.g. of a whole file you are about to rewrite).\n");
-    msg
-}
-
-fn range(file: &FileIndex, from: usize, to: usize) -> String {
-    let path = slash(&file.path);
-    let mut msg = format!(
-        "figure guard: read source with the Read tool: file_path {path}, offset {from}, limit {}.\n",
-        to + 1 - from.min(to)
-    );
-    let items = items_between(file, from, to);
-    if !items.is_empty() {
-        msg.push_str("Items in those lines (`figure show <item>` gives the contract, which may be enough):\n");
-        msg.push_str(&items);
-    }
-    msg
-}
-
-/// `  fn Harm::new 13-16` for every item overlapping lines `from..=to`.
-fn items_between(file: &FileIndex, from: usize, to: usize) -> String {
-    let mut items: Vec<_> = file
-        .items
-        .iter()
-        .filter(|i| !i.test_only && i.kind != ItemKind::Use)
-        .filter(|i| i.start_line <= to && i.end_line >= from)
-        .collect();
-    items.sort_by_key(|i| i.start_line);
-    items
-        .iter()
-        .map(|i| {
-            format!(
-                "  {} {} {}-{}\n",
-                i.kind.keyword(),
-                i.qualified_name(),
-                i.start_line,
-                i.end_line
-            )
-        })
-        .collect()
 }

@@ -46,6 +46,24 @@ pub enum ItemKind {
 }
 
 impl ItemKind {
+    /// The kind a keyword names, for kinds a macro can make: `struct` -> [`ItemKind::Struct`].
+    pub fn from_keyword(word: &str) -> Option<ItemKind> {
+        [
+            ItemKind::Fn,
+            ItemKind::Struct,
+            ItemKind::Class,
+            ItemKind::Interface,
+            ItemKind::Enum,
+            ItemKind::Union,
+            ItemKind::Trait,
+            ItemKind::Type,
+            ItemKind::Const,
+            ItemKind::Static,
+        ]
+        .into_iter()
+        .find(|k| k.keyword() == word)
+    }
+
     /// The keyword for the kind: `fn`, `struct`, `class`, ...
     pub fn keyword(self) -> &'static str {
         match self {
@@ -173,7 +191,23 @@ pub struct FileIndex {
     pub tests: Vec<TestFn>,
     pub refs: Vec<PathRef>,
     pub calls: Vec<Call>,
+    /// Item-level macro calls, which may make items: `typed_ids! { InstanceId }`.
+    pub macro_calls: Vec<MacroCall>,
+    /// Macros defined here and the kind of item each makes: `typed_ids` -> struct.
+    pub macro_makes: Vec<(String, ItemKind)>,
     pub parse_errors: bool,
+}
+
+/// An item-level macro call and the names it may declare.
+#[derive(Clone, Debug)]
+pub struct MacroCall {
+    /// The macro, last path segment only: `typed_ids`.
+    pub name: String,
+    /// The first type-like name of each `,`- or `;`-separated group of arguments.
+    pub names: Vec<String>,
+    pub doc: Vec<String>,
+    pub start_line: usize,
+    pub end_line: usize,
 }
 
 impl FileIndex {

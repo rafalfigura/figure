@@ -7,32 +7,39 @@ mod aliases;
 mod changes;
 mod commands;
 mod docs;
+mod generated;
 mod graph;
 mod index;
 mod lang;
 mod model;
+mod open;
 mod project;
 mod relations;
 mod render;
 mod resolve;
+mod workspace;
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 
-use crate::index::Index;
-use crate::model::ModPath;
+use crate::open::{open, scope};
 use crate::resolve::Found;
 
 #[derive(Parser)]
 #[command(
     name = "figure",
     version,
-    about = "Compact code maps for AI agents: modules, symbols, recipes, dependencies."
+    about = "Compact code maps for AI agents: modules, symbols, recipes, dependencies.",
+    after_help = "Run from a package, inside one, or from a Cargo workspace root (commands then \
+cover every member).\n\nInstall: install.sh puts the binary in ~/.local/bin, which a fresh \
+container may not have on PATH: export PATH=\"$HOME/.local/bin:$PATH\". \
+`figure init claude` wires figure into a repository's .claude/settings.json."
 )]
 struct Cli {
-    /// Crate root (the directory with Cargo.toml). Default: found from the path argument or the current directory.
+    /// Package root (the directory with Cargo.toml), or a workspace root. Default: found from
+    /// the path argument or the current directory.
     #[arg(long, global = true)]
     root: Option<PathBuf>,
     #[command(subcommand)]
@@ -42,8 +49,9 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     /// Module manifest: purpose, tree, public API, relations, dependencies, contracts, recipes.
+    /// At a workspace root: the members, what they use and their recipes.
     Map {
-        /// A directory, a .rs file, or a module path (crate::traps).
+        /// A directory, a source file, or a module path (crate::traps).
         path: String,
         /// How many levels of submodules to include.
         #[arg(long, default_value_t = 1)]
@@ -51,14 +59,31 @@ enum Command {
         /// Show struct fields, enum variants and trait members.
         #[arg(long)]
         fields: bool,
-        /// Include private items.
+        /// Include private items (and `pub(crate)` ones at crate level).
         #[arg(long)]
         private: bool,
+        /// Print only one section; `api` also lists a whole crate's public API.
+        #[arg(long, value_enum)]
+        only: Option<Section>,
+        /// Characters the API, relations and contracts may print; what is cut says how to
+        /// see it. 0 prints everything.
+        #[arg(long, default_value_t = commands::map::DEFAULT_BUDGET)]
+        budget: usize,
     },
-    /// One symbol or module: its lines, doc, signature, fields, relations, users.
+    /// One symbol or module: its lines, doc, signature, fields, methods, relations, users.
+    /// In a workspace, other members are searched when this one only imports the name.
     Show {
         /// `Harm`, `Harm::new`, `traps::register`, `crate::traps`, or a path on disk.
         symbol: String,
+        /// List every field, however many.
+        #[arg(long)]
+        fields: bool,
+    },
+    /// Where a text occurs (identifiers, string literals, doc comments, calls into
+    /// dependencies, macro arguments), with the item around each hit and its file:start-end.
+    Find {
+        /// The text; all lowercase matches any case.
+        text: String,
     },
     /// List `# How to ...` recipes, or print one with its links checked.
     #[command(visible_alias = "out")]
@@ -66,7 +91,8 @@ enum Command {
         /// Words of the recipe topic, e.g. `trap` or `add a trap`.
         topic: Vec<String>,
     },
-    /// What a module depends on, or with --reverse, who depends on it.
+    /// What a module depends on, or with --reverse, who depends on it (other workspace
+    /// members included).
     Deps {
         path: String,
         #[arg(long, default_value_t = 1)]
@@ -81,9 +107,15 @@ enum Command {
         #[arg(value_enum)]
         hook: agent::Hook,
     },
-    /// Files without a module doc, undocumented public items, broken doc links.
+    /// Wire figure into an agent's settings in this repository.
+    Init {
+        #[arg(value_enum)]
+        agent: agent::init::Agent,
+    },
+    /// Files without a module doc, undocumented public items, broken doc links. At a
+    /// workspace root: every member.
     Check {
-        /// Limit the check to one module (default: the whole crate).
+        /// Limit the check to one module (default: the whole package).
         path: Option<String>,
         /// Exit with status 1 when anything is found.
         #[arg(long)]
@@ -93,6 +125,13 @@ enum Command {
         #[arg(long, value_name = "REF", num_args = 0..=1, default_missing_value = "HEAD")]
         changed: Option<String>,
     },
+}
+
+/// A section `map --only` prints.
+#[derive(ValueEnum, Clone, Copy)]
+enum Section {
+    /// The public API, at any level.
+    Api,
 }
 
 fn main() -> ExitCode {
@@ -119,124 +158,129 @@ fn run(cli: Cli) -> Result<(String, u8), String> {
         Command::Map { path, .. } | Command::Deps { path, .. } => Some(path.as_str()),
         Command::Show { symbol, .. } => Some(symbol.as_str()),
         Command::Check { path, .. } => path.as_deref(),
-        Command::Howto { .. } => None,
+        Command::Howto { .. } | Command::Find { .. } => None,
         Command::Mcp => {
             agent::mcp::serve(cli.root.as_deref())?;
             return Ok((String::new(), 0));
         }
+        Command::Init { agent } => return Ok((agent::init::run(*agent)?, 0)),
         Command::Hook { .. } => return Err("figure hook runs from main".into()),
     };
-    let index = open(cli.root.as_deref(), hint)?;
+    let at = open(cli.root.as_deref(), hint)?;
     Ok(match cli.command {
         Command::Map {
             path,
             depth,
             fields,
             private,
+            only,
+            budget,
         } => {
-            let scope = scope(&index, &path)?;
+            if at.home.is_none()
+                && let Some(ws) = &at.workspace
+            {
+                let target = Path::new(&path).canonicalize().ok();
+                if target.as_deref() != Some(ws.root.as_path()) {
+                    at.home("map")?;
+                }
+                let others = at.others();
+                let all: Vec<&index::Index> = others.iter().collect();
+                let text = commands::members::overview(ws, &ws.shown_root(&at.cwd), &all);
+                return Ok((text, 0));
+            }
+            let index = at.home("map")?;
+            let scope = scope(index, &path)?;
             let opts = commands::map::Options {
                 depth,
                 fields,
                 private,
+                only_api: matches!(only, Some(Section::Api)),
+                budget,
             };
-            (commands::map::run(&index, &scope, &opts), 0)
+            (commands::map::run(index, &scope, &opts), 0)
         }
-        Command::Show { symbol } => {
-            let found = match index.module_for_path(Path::new(&symbol)) {
-                Some(m) if Path::new(&symbol).exists() => Found::Module(m),
-                _ => pick(&index, &symbol)?,
-            };
-            (commands::show::run(&index, &found), 0)
+        Command::Show { symbol, fields } => {
+            let on_disk = Path::new(&symbol).exists();
+            if let Some(index) = &at.home
+                && on_disk
+                && let Some(m) = index.module_for_path(Path::new(&symbol))
+            {
+                return Ok((commands::show::run(index, &Found::Module(m), fields), 0));
+            }
+            if lang::is_source_file(&symbol) && !on_disk {
+                return Err(format!("{symbol}: no such file or directory"));
+            }
+            let others = at.others();
+            (
+                commands::lookup::show(at.home.as_ref(), &others, &symbol, fields)?,
+                0,
+            )
+        }
+        Command::Find { text } => {
+            let others = at.others();
+            let all: Vec<&index::Index> = at.home.iter().chain(&others).collect();
+            (commands::find::run(&all, &text), 0)
         }
         Command::Howto { topic } => {
             let topic = (!topic.is_empty()).then(|| topic.join(" "));
-            (commands::howto::run(&index, topic.as_deref())?, 0)
+            match &at.home {
+                Some(index) if at.workspace.is_none() => {
+                    (commands::howto::run(index, topic.as_deref())?, 0)
+                }
+                Some(index) => match commands::howto::run(index, topic.as_deref()) {
+                    Ok(text) if topic.is_some() => (text, 0),
+                    _ => {
+                        let others = at.others();
+                        let all: Vec<&index::Index> =
+                            Some(index).into_iter().chain(&others).collect();
+                        (commands::members::howto(&all, topic.as_deref())?, 0)
+                    }
+                },
+                None => {
+                    let others = at.others();
+                    let all: Vec<&index::Index> = others.iter().collect();
+                    (commands::members::howto(&all, topic.as_deref())?, 0)
+                }
+            }
         }
         Command::Deps {
             path,
             depth,
             reverse,
         } => {
-            let scope = scope(&index, &path)?;
-            (commands::deps::run(&index, &scope, depth, reverse), 0)
+            let index = at.home("deps")?;
+            let scope = scope(index, &path)?;
+            let mut text = commands::deps::run(index, &scope, depth, reverse);
+            if reverse && at.workspace.is_some() {
+                let others = at.others();
+                let all: Vec<&index::Index> = others.iter().collect();
+                text.push_str(&commands::members::reverse_text(index, &all, &scope));
+            }
+            (text, 0)
         }
         Command::Check {
             path,
             strict,
             changed,
         } => {
+            let Some(index) = &at.home else {
+                let others = at.others();
+                let all: Vec<&index::Index> = others.iter().collect();
+                let (text, findings) = commands::members::check(&all, changed.as_deref())?;
+                return Ok((text, u8::from(strict && findings)));
+            };
             let scope = match path {
-                Some(p) => scope(&index, &p)?,
+                Some(p) => scope(index, &p)?,
                 None => Vec::new(),
             };
             let changes = changed
-                .map(|base| changes::since(&index, &base))
+                .map(|base| changes::since(index, &base))
                 .transpose()?;
-            let report = commands::check::run(&index, &scope, changes.as_ref());
+            let report = commands::check::run(index, &scope, changes.as_ref());
             (report.text, u8::from(strict && report.findings))
         }
-        Command::Mcp | Command::Hook { .. } => unreachable!("handled before indexing"),
-    })
-}
-
-/// Finds the crate (from --root, the path argument, or the current directory) and indexes it.
-fn open(root: Option<&Path>, hint: Option<&str>) -> Result<Index, String> {
-    let root = match root {
-        Some(r) => project::find_root(r),
-        None => hint
-            .map(Path::new)
-            .filter(|p| p.exists())
-            .and_then(project::find_root)
-            .or_else(|| project::find_root(Path::new("."))),
-    }
-    .ok_or(&format!(
-        "no {} found (use --root)",
-        project::manifest_names()
-    ))?;
-    Index::build(project::load(&root)?)
-}
-
-/// A path on disk or a module path -> a module of the index.
-fn scope(index: &Index, arg: &str) -> Result<ModPath, String> {
-    let path = Path::new(arg);
-    if path.exists() {
-        return index
-            .module_for_path(path)
-            .ok_or_else(|| format!("{arg} is not a module of crate {}", index.project.name));
-    }
-    index
-        .module_named(arg)
-        .ok_or_else(|| format!("no module or path named {arg}"))
-}
-
-/// Exactly one match for a symbol query, or an error listing the candidates.
-fn pick(index: &Index, query: &str) -> Result<Found, String> {
-    let found = resolve::find(index, query);
-    match found.as_slice() {
-        [] => Err(format!("nothing named {query} (try figure map)")),
-        [one] => Ok(one.clone()),
-        many => {
-            let list: Vec<String> = many
-                .iter()
-                .map(|f| match f {
-                    Found::Module(m) => format!("  {}  module", index.mod_name(m)),
-                    Found::Item { file, item } => {
-                        let file = &index.files[*file];
-                        let item = &file.items[*item];
-                        format!(
-                            "  {}  {}:{}",
-                            index.full_name(&file.module, item),
-                            index::slash(&file.path),
-                            item.decl_line
-                        )
-                    }
-                })
-                .collect();
-            Err(format!(
-                "{query} is ambiguous; use a longer path:\n{}",
-                list.join("\n")
-            ))
+        Command::Mcp | Command::Hook { .. } | Command::Init { .. } => {
+            unreachable!("handled before indexing")
         }
-    }
+    })
 }

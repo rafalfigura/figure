@@ -1,0 +1,8 @@
+6 hits in 1 file (line  item start-end   text)
+src/traps/shared/hazard.rs
+      5  struct Harm 5-10   /// Damage and knockback dealt by one hit.
+      8  struct Harm 5-10   pub knockback: f32,
+     13  fn Harm::new 13-16   /// A hit with no knockback.
+     15  fn Harm::new 13-16   Harm { damage, knockback: 0.0, from: None }
+     18  fn Harm::push 18-22   pub fn push(mut self, from: Vec3, knockback: f32) -> Self {
+     20  fn Harm::push 18-22   self.knockback = knockback;

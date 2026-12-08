@@ -48,6 +48,7 @@ jobs:
           - { target: aarch64-unknown-linux-gnu, os: ubuntu-22.04-arm }
           - { target: x86_64-apple-darwin, os: macos-15-intel }
           - { target: aarch64-apple-darwin, os: macos-latest }
+          - { target: x86_64-pc-windows-msvc, os: windows-latest, exe: .exe }
     runs-on: ${{ matrix.os }}
     steps:
       # A draft release has no tag yet, so build the release commit itself.
@@ -57,17 +58,25 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo build --release --locked
       - name: Package
+        shell: bash
         run: |
           name="figure-${{ matrix.target }}"
           mkdir "$name"
-          cp target/release/figure LICENSE README.md "$name/"
-          tar czf "$name.tar.gz" "$name"
-          if command -v sha256sum >/dev/null; then sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
-          else shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"; fi
+          cp "target/release/figure${{ matrix.exe }}" LICENSE README.md "$name/"
+          if [ -n "${{ matrix.exe }}" ]; then
+            7z a -tzip "$name.zip" "$name" >/dev/null
+            sha256sum "$name.zip" > "$name.zip.sha256"
+          else
+            tar czf "$name.tar.gz" "$name"
+            if command -v sha256sum >/dev/null; then sha256sum "$name.tar.gz" > "$name.tar.gz.sha256"
+            else shasum -a 256 "$name.tar.gz" > "$name.tar.gz.sha256"; fi
+          fi
       - uses: actions/upload-artifact@v4
         with:
           name: figure-${{ matrix.target }}
-          path: figure-${{ matrix.target }}.tar.gz*
+          path: |
+            figure-${{ matrix.target }}.tar.gz*
+            figure-${{ matrix.target }}.zip*
 
   publish:
     needs: [release-please, build]
