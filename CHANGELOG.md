@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.4.0](https://github.com/rafalfigura/figure/compare/v0.3.0...v0.4.0) (2026-12-08)
+
+
+### Features
+
+* workspaces, find, map budget, and hook fixes from field use ([#14](https://github.com/rafalfigura/figure/issues/14)) ([149b209](https://github.com/rafalfigura/figure/commit/149b2095e6e5020932888106174263b498e4b202))
+
 ## [0.3.0](https://github.com/rafalfigura/figure/compare/v0.2.0...v0.3.0) (2026-09-30)
 
 
