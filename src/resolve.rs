@@ -116,6 +116,51 @@ pub fn find(index: &Index, query: &str) -> Vec<Found> {
     modules
 }
 
+/// Names of items and modules in `index` that look like a misspelling of `name`: the same
+/// ignoring case, or a few edits away. Closest first.
+pub fn close_names(index: &Index, name: &str) -> Vec<(usize, String)> {
+    let wanted = name.to_lowercase();
+    let limit = (wanted.chars().count() / 3).clamp(1, 3);
+    let mut names: Vec<String> = index
+        .files
+        .iter()
+        .flat_map(|f| f.visible_items())
+        .filter(|i| i.kind != crate::model::ItemKind::Use)
+        .map(|i| index.qualified(i))
+        .chain(index.modules.iter().filter_map(|m| m.last().cloned()))
+        .collect();
+    names.sort();
+    names.dedup();
+    let mut close: Vec<(usize, String)> = names
+        .into_iter()
+        .filter_map(|n| {
+            let last = n.rsplit([':', '.']).next().unwrap_or(&n).to_lowercase();
+            let d = edits(&wanted, &last);
+            (d <= limit).then_some((d, n))
+        })
+        .collect();
+    close.sort();
+    close
+}
+
+/// Levenshtein distance between `a` and `b`.
+fn edits(a: &str, b: &str) -> usize {
+    let b: Vec<char> = b.chars().collect();
+    let mut row: Vec<usize> = (0..=b.len()).collect();
+    for (i, ca) in a.chars().enumerate() {
+        let mut prev = row[0];
+        row[0] = i + 1;
+        for j in 0..b.len() {
+            let cur = row[j + 1];
+            row[j + 1] = (prev + usize::from(ca != b[j]))
+                .min(row[j] + 1)
+                .min(cur + 1);
+            prev = cur;
+        }
+    }
+    row[b.len()]
+}
+
 /// True when `module` defines an item or submodule called `name`.
 pub fn module_has(index: &Index, module: &[String], name: &str) -> bool {
     let mut child = module.to_vec();
@@ -135,6 +180,14 @@ mod tests {
 
     fn segs(s: &str) -> Vec<String> {
         s.split("::").map(String::from).collect()
+    }
+
+    /// A misspelled name gets the names a few edits away.
+    #[test]
+    fn edit_distance() {
+        assert_eq!(edits("edtor", "editor"), 1);
+        assert_eq!(edits("abc", "abc"), 0);
+        assert_eq!(edits("", "ab"), 2);
     }
 
     /// Queries match modules by suffix; `crate::` anchors them.

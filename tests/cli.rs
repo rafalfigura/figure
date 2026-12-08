@@ -134,7 +134,7 @@ fn syntax_errors_reported() {
         "{}",
         stdout(&out)
     );
-    let map = figure(&dir, &["map", "src"]);
+    let map = figure(&dir, &["map", "src", "--only", "api"]);
     assert!(stdout(&map).contains("fn ok()"), "{}", stdout(&map));
     fs::remove_dir_all(dir).unwrap();
 }
@@ -253,7 +253,7 @@ fn source_directory_detection() {
     };
     let file = "/** Adds. */\nexport function add() {}\n";
     let lib = make("js-lib", &[("lib/a.js", file)]);
-    let out = stdout(&figure(&lib, &["map", "lib"]));
+    let out = stdout(&figure(&lib, &["map", "lib", "--only", "api"]));
     assert!(out.contains("lib/") && out.contains("add()"), "{out}");
     let custom = make(
         "js-custom",

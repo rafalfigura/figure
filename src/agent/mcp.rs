@@ -28,13 +28,13 @@ level above cannot answer your question:
 1. Connections. `map` a directory or module: purpose, tree, public API, relations. `deps`: \
 what it uses; with reverse, who uses it. Answers: where does this live, what talks to what, \
 what does a change touch.
-2. Contracts. `show` one item or module: signature, doc, fields, methods, who wires, uses \
+2. Contracts. `show` one item or module (across workspace members): signature, doc, fields, methods, who wires, uses \
 and calls it, and its file:start-end. `howto` (alias `out`) before adding anything; follow the recipe.
 3. Code. Only when the doc does not answer your question, or to edit the item: Read that \
 file:start-end range (offset and limit), never the whole file.
 Know the question before each call and stop when it is answered. Reading the code of more \
 than ~3 items for one task means you are reading, not navigating: go back to map, deps and \
-show. Grep only for text that is not a symbol (a string literal, a log message). After a \
+show. For text that is not a symbol (a string literal, a log message) use `find`, not Grep. After a \
 change, run `check` with changed.";
 
 /// Serves JSON-RPC requests from stdin until it closes.
@@ -84,7 +84,8 @@ fn tools() -> Value {
     let string = |d: &str| json!({ "type": "string", "description": d });
     let flag = |d: &str| json!({ "type": "boolean", "description": d });
     let depth = json!({ "type": "integer", "minimum": 1, "description": "Levels of submodules to include (default 1)." });
-    let tool = |name: &str, description: &str, properties: Value, required: &[&str]| {
+    let tool = |name: &str, description: &str, mut properties: Value, required: &[&str]| {
+        properties["root"] = json!({ "type": "string", "description": "The package or workspace root to work in, when not the server's directory (crates/structa-ui). From a workspace root, show, howto, find and check cover every member." });
         json!({
             "name": name,
             "description": description,
@@ -103,6 +104,8 @@ fn tools() -> Value {
                 "depth": depth,
                 "fields": flag("Also list struct fields, enum variants and trait members."),
                 "private": flag("Also list private items."),
+                "only_api": flag("Only the public API, also for a whole crate."),
+                "budget": { "type": "integer", "minimum": 0, "description": "Characters the API, relations and contracts may print (default 8000, 0 = all)." },
             }),
             &["path"],
         ),
@@ -122,8 +125,19 @@ fn tools() -> Value {
             "Step 2, contracts. One item or module: file:start-end, signature, doc, fields, \
              methods, relations, who wires, uses and calls it. To see or edit its code, Read \
              only that line range; figure prints no source.",
-            json!({ "symbol": string("Harm, Harm::new, traps::register, crate::traps, or a path on disk.") }),
+            json!({
+                "symbol": string("Harm, Harm::new, traps::register, crate::traps, or a path on disk."),
+                "fields": flag("List every field of a type with many."),
+            }),
             &["symbol"],
+        ),
+        tool(
+            "find",
+            "Text search with structure: every line containing the text (a string literal, a \
+             log message, a call into a dependency, a macro argument), with the item around it \
+             and its file:start-end. Use it instead of grep.",
+            json!({ "text": string("The text; all lowercase matches any case.") }),
+            &["text"],
         ),
         tool(
             "howto",
@@ -179,8 +193,25 @@ fn command_line(params: &Value, root: Option<&Path>) -> Option<Vec<String>> {
                     argv.push(format!("--{flag}"));
                 }
             }
+            if name == "map" {
+                if on("only_api") {
+                    argv.extend(["--only".into(), "api".into()]);
+                }
+                if let Some(b) = args["budget"].as_u64() {
+                    argv.extend(["--budget".into(), b.to_string()]);
+                }
+            }
         }
-        "show" => argv.extend(s("symbol")),
+        "show" => {
+            argv.extend(s("symbol"));
+            if on("fields") {
+                argv.push("--fields".into());
+            }
+        }
+        "find" => {
+            argv.push("--".into());
+            argv.extend(s("text"));
+        }
         "howto" | "out" => argv.extend(
             s("topic")
                 .iter()
@@ -194,8 +225,8 @@ fn command_line(params: &Value, root: Option<&Path>) -> Option<Vec<String>> {
         }
         _ => return None,
     }
-    if let Some(root) = root {
-        argv.extend(["--root".into(), root.display().to_string()]);
+    if let Some(r) = s("root").or_else(|| root.map(|r| r.display().to_string())) {
+        argv.splice(2..2, ["--root".to_string(), r]);
     }
     Some(argv)
 }

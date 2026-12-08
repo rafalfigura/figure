@@ -1,0 +1,23 @@
+MODULE        crate   src/  10 files · 254 lines · rust
+PURPOSE       Arcade: a tiny game used as figure's test fixture.
+SHAPE         layered: 3 sibling imports, no cycles
+
+PUBLIC API
+## app.rs
+  fn run()
+      Starts the game.
+## core.rs
+  fn gameplay_running(state: Res<State<Phase>>) -> bool
+      True while the player is in control (not paused, not in a menu).
+  enum Phase   state
+      Which screen the game is on.
+## registry.rs
+  struct ComponentRegistry   resource · [no doc]
+  fn ComponentRegistry::register_typed<C: Component>(&mut self, name: &'static str)
+      Maps a YAML component name to the typed component `C`.
+  fn ComponentRegistry::len(&self) -> usize   [no doc]
+## traps/mod.rs
+  struct TrapsPlugin   impl Plugin · [no doc]
+  fn register<C: Component + DeserializeOwned>(app: &mut App, name: &'static str)
+      Registers a YAML component type whose spec deserializes straight into `C`.
+  test-only: TriggerPlate (shared::hazard::TriggerPlate)

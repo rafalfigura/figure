@@ -6,14 +6,7 @@ TREE
   store/  Storage: the cart and its item types. (3 files)
   ui/     [no module doc] (1 file)
 
-PUBLIC API
-## index.ts
-  function main(): void
-      Builds a cart and prints it.
-  export { Cart } from './store/cart'
-  export * from './store/types'
-## store/index.ts
-  export { Cart } from './cart'
+PUBLIC API    4 items in 2 files: figure map <module dir or file>, or figure map src --only api
 
 DEPENDENCIES
   external  react 1

@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use crate::docs::{Link, LinkKind};
-use crate::index::{Index, slash};
+use crate::index::Index;
 use crate::model::FileIndex;
 use crate::resolve::{Found, Target, find, is_builtin, module_has, resolve};
 
@@ -100,7 +100,7 @@ fn at_found(index: &Index, found: &[Found]) -> Option<Resolved> {
         Found::Item { file, item } => {
             let f = &index.files[*file];
             Some(Resolved::At {
-                location: format!("{}:{}", slash(&f.path), f.items[*item].decl_line),
+                location: format!("{}:{}", index.shown(&f.path), f.items[*item].decl_line),
                 file_lines: f.lines,
             })
         }
@@ -110,7 +110,7 @@ fn at_found(index: &Index, found: &[Found]) -> Option<Resolved> {
 fn at_module(index: &Index, module: &[String]) -> Resolved {
     match index.root_file(module) {
         Some(f) => Resolved::At {
-            location: slash(&f.path),
+            location: index.shown(&f.path),
             file_lines: f.lines,
         },
         None => Resolved::Exists,

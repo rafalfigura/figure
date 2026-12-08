@@ -62,6 +62,10 @@ pub struct Config {
     pub docs: DocsConfig,
     /// Directory with the sources when it is not `src`, `source` or `lib`.
     pub source: Option<String>,
+    /// Macros defined outside the package (or not recognised) and the kind of item each
+    /// argument name becomes: `typed_ids = "struct"`.
+    #[serde(default)]
+    pub macros: std::collections::BTreeMap<String, String>,
 }
 
 /// A project's own call convention, e.g. `call = "register::<$T>"`, `name = "registers"`.
@@ -79,22 +83,6 @@ pub struct DocsConfig {
     /// `/// YAML: ...` lines are shown under items when `YAML` is listed here.
     #[serde(default)]
     pub fact_prefixes: Vec<String>,
-}
-
-/// The nearest directory at or above `start` that some language adapter recognises as a package.
-pub fn find_root(start: &Path) -> Option<PathBuf> {
-    let start = start.canonicalize().ok()?;
-    let mut dir = if start.is_file() {
-        start.parent()?.to_path_buf()
-    } else {
-        start
-    };
-    loop {
-        if lang::all().iter().any(|a| a.detect(&dir)) {
-            return Some(dir);
-        }
-        dir = dir.parent()?.to_path_buf();
-    }
 }
 
 /// Names of the manifests figure looks for: `Cargo.toml or package.json`.

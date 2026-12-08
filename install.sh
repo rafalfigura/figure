@@ -39,5 +39,6 @@ echo "figure: installed $("$dir/figure" --version) to $dir/figure"
 
 case ":$PATH:" in
   *":$dir:"*) ;;
-  *) echo "figure: $dir is not on your PATH; add it to your shell profile" ;;
+  *) echo "figure: $dir is not on your PATH (fresh containers often lack it). Run, and add to your shell profile:"
+     echo "  export PATH=\"$dir:\$PATH\"" ;;
 esac

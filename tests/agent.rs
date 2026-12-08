@@ -290,7 +290,15 @@ fn mcp_session() {
         .iter()
         .map(|t| t["name"].as_str().unwrap())
         .collect();
-    assert_eq!(names, ["map", "deps", "show", "howto", "check"]);
+    assert_eq!(names, ["map", "deps", "show", "find", "howto", "check"]);
+    assert!(
+        replies[1]["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|t| t["inputSchema"]["properties"]["root"].is_object()),
+        "every tool takes a root"
+    );
     let expected = fs::read_to_string(example.join("expected/show_method.txt")).unwrap();
     assert_eq!(
         replies[2]["result"]["content"][0]["text"],

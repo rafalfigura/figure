@@ -133,9 +133,29 @@ pub fn shape(index: &Index, graph: &Graph, scope: &[String]) -> Option<String> {
         }
     }
     let cycles = cycles(&children, &adj);
+    if let [pair] = cycles.as_slice()
+        && pair.len() == 2
+    {
+        return Some(format!("mesh: cycles {}", pair.join(" <-> ")));
+    }
     if !cycles.is_empty() {
-        let list: Vec<String> = cycles.iter().map(|c| c.join(" <-> ")).collect();
-        return Some(format!("mesh: cycles {}", list.join("; ")));
+        let parts: usize = cycles.iter().map(Vec::len).sum();
+        let tightest = cycles
+            .iter()
+            .filter_map(|group| shortest_cycle(group, &adj))
+            .min_by_key(Vec::len)
+            .unwrap_or_default();
+        let tightest = match tightest.as_slice() {
+            [a, b] => format!("{a} <-> {b}"),
+            ring => {
+                let mut ring = ring.to_vec();
+                ring.extend(ring.first().cloned());
+                ring.join(" -> ")
+            }
+        };
+        return Some(format!(
+            "mesh: {parts} parts in cycles, tightest {tightest}"
+        ));
     }
     let edge_count: usize = adj.values().map(BTreeSet::len).sum();
     if edge_count == 0 {
@@ -177,6 +197,46 @@ fn display_child(index: &Index, scope: &[String], child: &str) -> String {
     } else {
         child.to_string()
     }
+}
+
+/// The shortest cycle through the nodes of `group` (a strongly connected group), in order;
+/// the first node in sort order among equally short ones.
+fn shortest_cycle(
+    group: &[String],
+    adj: &BTreeMap<String, BTreeSet<String>>,
+) -> Option<Vec<String>> {
+    let mut best: Option<Vec<String>> = None;
+    for start in group {
+        let mut back: BTreeMap<&String, &String> = BTreeMap::new();
+        let mut queue = std::collections::VecDeque::from([start]);
+        'search: while let Some(n) = queue.pop_front() {
+            for m in adj
+                .get(n)
+                .into_iter()
+                .flatten()
+                .filter(|m| group.contains(m))
+            {
+                if m == start {
+                    let mut ring = vec![n.clone()];
+                    let mut at = n;
+                    while at != start {
+                        at = back[at];
+                        ring.push(at.clone());
+                    }
+                    ring.reverse();
+                    if best.as_ref().is_none_or(|b| ring.len() < b.len()) {
+                        best = Some(ring);
+                    }
+                    break 'search;
+                }
+                if !back.contains_key(m) {
+                    back.insert(m, n);
+                    queue.push_back(m);
+                }
+            }
+        }
+    }
+    best
 }
 
 /// Groups of nodes that reach each other (strongly connected, size > 1).
@@ -234,6 +294,20 @@ mod tests {
         assert_eq!(
             group_key(&m("traps::b::c"), &m("traps::a"), 1),
             m("traps::b::c")
+        );
+    }
+
+    /// The tightest cycle of a group is reported, starting at its first node.
+    #[test]
+    fn shortest_cycles() {
+        let mut adj: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+        for (a, b) in [("a", "b"), ("b", "c"), ("c", "a"), ("c", "d"), ("d", "c")] {
+            adj.entry(a.into()).or_default().insert(b.into());
+        }
+        let group: Vec<String> = ["a", "b", "c", "d"].map(String::from).into();
+        assert_eq!(
+            shortest_cycle(&group, &adj),
+            Some(vec!["c".to_string(), "d".to_string()])
         );
     }
 

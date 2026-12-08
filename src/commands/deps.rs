@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::graph::{self, Edge, Graph};
-use crate::index::{Index, slash};
+use crate::index::Index;
 use crate::model::ModPath;
 use crate::render::{Out, TreeNode, count, tree};
 
@@ -73,7 +73,7 @@ pub fn run(index: &Index, scope: &ModPath, depth: usize, reverse: bool) -> Strin
         .unresolved
         .iter()
         .filter(|(f, _, _)| index.files[*f].module.starts_with(scope))
-        .map(|(f, line, path)| format!("{}:{line} {path}", slash(&index.files[*f].path)))
+        .map(|(f, line, path)| format!("{}:{line} {path}", index.shown(&index.files[*f].path)))
         .collect();
     if !unresolved.is_empty() {
         out.line(format!("unresolved  {}", unresolved.join(" · ")));
@@ -240,7 +240,7 @@ fn usage_lines(index: &Index, group: &[&Edge]) -> Vec<String> {
             let list: Vec<&str> = symbols.into_iter().collect();
             format!(
                 "{}:{line}  {}",
-                slash(&index.files[f].path),
+                index.shown(&index.files[f].path),
                 list.join(", ")
             )
             .trim_end()

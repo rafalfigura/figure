@@ -5,5 +5,5 @@ doc
 fields
   count
 methods
-  Counter.bump()
+  Counter.bump()   12-15
 used by       src/index.js:5

@@ -11,7 +11,11 @@
 
 pub mod check;
 pub mod deps;
+pub mod find;
 pub mod howto;
 mod links;
+pub mod lookup;
 pub mod map;
+mod map_api;
+pub mod members;
 pub mod show;

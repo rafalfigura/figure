@@ -16,7 +16,9 @@ curl -fsSL https://raw.githubusercontent.com/rafalfigura/figure/main/install.sh 
 
 Installs the latest release binary (Linux and macOS, x86_64 and arm64) to `~/.local/bin`,
 after checking its sha256. `FIGURE_VERSION=v0.1.0` pins a version, `FIGURE_INSTALL_DIR`
-picks the directory. From source instead: `cargo install --git https://github.com/rafalfigura/figure`.
+picks the directory. `~/.local/bin` is often not on `PATH` in a fresh container; the script
+prints the `export PATH=...` line when it is not. Releases also carry a Windows build
+(`figure-x86_64-pc-windows-msvc.zip`). From source instead: `cargo install --git https://github.com/rafalfigura/figure`.
 
 ## Commands
 
@@ -26,18 +28,31 @@ is through the contract first.
 
 | Command | Answers |
 | --- | --- |
-| `figure map <path>` | Module manifest: purpose, shape, tree, public API, relations, dependencies, contracts, recipes, undocumented count. `--depth N`, `--fields`, `--private`. |
-| `figure show <symbol>` | One item or module: its `file:start-end`, doc, signature, fields, methods, relations, who wires, uses and calls it. |
+| `figure map <path>` | Module manifest: purpose, shape, tree, public API, relations, dependencies, contracts, recipes, undocumented count. At crate level the API is one summary line (`--only api` lists it). `--budget N` caps the API, relations and contracts at N characters (default 8000, `0` for all); what is cut says which `figure map` shows it. `--depth N`, `--fields`, `--private`. |
+| `figure show <symbol>` | One item or module: its `file:start-end`, doc, signature, fields, methods with their lines, relations, who wires, uses and calls it. Over 12 fields collapse to a count (`--fields` lists them). On a miss: the closest names. |
+| `figure find <text>` | Every source line containing the text (string literals, doc comments, calls into dependencies, macro arguments), with the item around it and its `start-end`. All lowercase matches any case. |
 | `figure howto [topic]` | Lists `# How to ...` recipes, or prints one with every link resolved to `file:line`. Alias: `figure out [topic]` (`figure out trap`). |
 | `figure deps <path>` | What a module depends on (tree with file counts and symbols); `--reverse` for who uses it, with `file:line`. |
 | `figure check [path]` | Files without a module doc, undocumented public items, broken doc links. `--strict` exits 1 on any. `--changed [REF]` checks only what changed since a git revision (default `HEAD`). |
-| `figure mcp` | Serves `map`, `deps`, `show`, `howto` and `check` as MCP tools on stdin/stdout (see [For agents](#for-agents)). |
+| `figure mcp` | Serves `map`, `deps`, `show`, `find`, `howto` and `check` as MCP tools on stdin/stdout; each takes an optional `root` (see [For agents](#for-agents)). |
+| `figure init claude` | Adds figure's hooks to `.claude/settings.json`: a `SessionStart` install, the guard and the stop check. Running it again changes nothing. |
 | `figure hook guard\|stop` | Answers a Claude Code hook: JSON on stdin, exit 2 with a message to block (see [For agents](#for-agents)). |
 
 `<path>` is a directory, a `.rs` file, or a module path (`crate::commands`, `commands::howto`).
 `<symbol>` is `Section`, `Section::recipe_topic`, `howto::collect` or `crate::howto::collect`.
 `--root <dir>` points at the crate when running from elsewhere. Exit codes: 0 ok,
-1 findings under `--strict`, 2 usage error.
+1 findings under `--strict`, 2 usage error (also for a path argument that does not exist).
+Printed paths work from the directory figure runs in (`crates/model/src/lib.rs:6-7`).
+
+### Workspaces
+
+From a Cargo workspace root (a `Cargo.toml` with `[workspace]`), figure reads every member:
+`map .` lists the members with their purpose, size and which members each uses; `show`
+finds a name in whichever member defines it and lists who in other members uses it;
+`howto`, `find` and `check` (also `--changed`) cover all members in one run. Inside a member,
+`show` of a name the member only imports answers from the member that defines it, `howto`
+falls back to the other members, and `deps --reverse` adds the other members that use the
+module. `map` and `deps` take a path into a member.
 
 figure is run on itself. Abridged output of `figure map src/commands`:
 
@@ -155,6 +170,12 @@ name = "registers"
 [docs]
 fact_prefixes = ["YAML"]   # `/// YAML: ...` lines are shown under items in `map`
 
+# Macros defined elsewhere that make items, and the kind of item each argument name becomes
+# (`typed_ids! { InstanceId, EntityId }` -> two structs). A `macro_rules!` in the package whose
+# expansion declares `struct $name` (or enum, type, ...) is recognised without this.
+[macros]
+typed_ids = "struct"
+
 # JavaScript / TypeScript: where the sources are. Default: the first of src/, source/, lib/,
 # else the package root (node_modules, dist, coverage and test directories are skipped).
 source = "app"
@@ -175,7 +196,7 @@ claude plugin install figure@figure                    # --scope project|local f
 
 The plugin (in `plugin/`) adds, with no per-project setup:
 
-- **MCP tools** `map`, `deps`, `show`, `howto`, `check`. Agents prefer a dedicated tool to a
+- **MCP tools** `map`, `deps`, `show`, `find`, `howto`, `check`. Agents prefer a dedicated tool to a
   shell command, and the server's instructions, which Claude Code puts in the system prompt,
   give the reading order below.
 - **`figure hook guard`** before every `Read`, `Grep` and `Bash` call. It blocks raw reads of
@@ -186,9 +207,16 @@ The plugin (in `plugin/`) adds, with no per-project setup:
   - a grep whose pattern is only symbols figure knows (`fn spawn\|Harm::new(`) gets
     `figure show` (who uses and calls it) or `figure deps --reverse` for a module.
 
+  Each path finds its own package, so the guard works from a workspace root too, and the
+  commands it suggests work from the agent's directory. Long item lists collapse methods
+  under their type and stop after 30 lines.
+
   Everything else passes: text searches, case-insensitive greps, greps of piped output, a
   Read with `offset`/`limit`, and every call outside a Rust crate.
-- **`figure hook stop`**, the documentation gate above.
+- **`figure hook stop`**, the documentation gate above, for every package the session touched.
+
+Without the plugin, `figure init claude` writes the same hooks into the repository's
+`.claude/settings.json`, with a `SessionStart` hook that installs figure when it is missing.
 
 ### Other agents, or no plugin
 
@@ -212,10 +240,11 @@ level deeper only when the level above cannot answer your question.
    whole file.
 
 - Before each call, know the question it answers; stop when it is answered.
-- Output is complete and compact: do not pipe it through head, sed or grep.
+- Output is compact and says what it cut and how to see it: do not pipe it through head,
+  sed or grep.
 - Reading the code of more than ~3 items for one task means you are reading, not navigating:
   go back to `map`, `deps` and `show`.
-- grep is for text that is not a symbol (a string literal, a log message).
+- For text that is not a symbol (a string literal, a log message): `figure find <text>`.
 - After a change, run `figure check --changed`.
 ```
 
@@ -230,11 +259,13 @@ files) and guard blocks. Run it before and after a change to how agents are set 
 - Rust and TypeScript/JavaScript (`package.json` projects with a `src/` directory; docs are JSDoc, `export` means public). Other languages plug in behind `LanguageAdapter` (`figure howto add a language`).
 - TypeScript names: modules print as `store/cart`, methods as `Cart.add`; queries accept `::`, `/` and `.`. tsconfig/jsconfig `paths` and `baseUrl` and `package.json` `imports` aliases are followed.
 - TypeScript gaps: `namespace` blocks and test files (`*.test.ts`) are not indexed; a monorepo root is not one project (point `--root` at a package). The agent grep guard matches identifiers only, not `Cart.add`.
-- Resolution is syntactic: items generated by macros are invisible, and paths are resolved
+- Resolution is syntactic: macros are not expanded (items an item-level macro call makes are
+  found when its `macro_rules!` declares them from a metavariable, or `figure.toml` says so),
+  and paths are resolved
   from `use` declarations and module layout, not by the compiler. `called by` lists path
   calls (`helper()`, `Type::new()`, `Self::new()`); calls through a receiver (`x.push()`)
   need types and are not listed. Methods of trait impls are not items.
-- Files under `src/bin/` and crates of a workspace other than the one found are not indexed.
+- Files under `src/bin/` are not indexed.
 
 ## Development
 

@@ -66,6 +66,10 @@ fn walk_container(node: Node, src: &str, out: &mut FileIndex, ctx: &Ctx) {
                 pending.attrs.push(attr_inner(text(child, src)));
             }
             "inner_attribute_item" => {}
+            "macro_invocation" | "expression_statement" if !ctx.in_test && ctx.owner.is_none() => {
+                super::macros::call(child, src, &pending.docs, pending.start_row, out);
+                pending = Pending::default();
+            }
             _ => {
                 item(child, src, out, ctx, &pending);
                 pending = Pending::default();
@@ -98,7 +102,10 @@ fn item(node: Node, src: &str, out: &mut FileIndex, ctx: &Ctx, pending: &Pending
         "type_item" => ItemKind::Type,
         "const_item" => ItemKind::Const,
         "static_item" => ItemKind::Static,
-        "macro_definition" => ItemKind::Macro,
+        "macro_definition" => {
+            super::macros::definition(node, src, out);
+            ItemKind::Macro
+        }
         "use_declaration" => ItemKind::Use,
         "mod_item" => {
             if let Some(body) = node.child_by_field_name("body") {

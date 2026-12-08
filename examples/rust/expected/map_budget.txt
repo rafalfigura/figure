@@ -1,0 +1,34 @@
+MODULE        crate::traps   src/traps/  6 files · 199 lines · rust
+PURPOSE       Traps: environmental hazards that hurt whoever steps in.
+SHAPE         star: 2 parts -> shared/, no other sibling imports, no cycles
+
+TREE
+  saw      Saw Blade: a spinning blade running back and forth along a rail.
+  shared/  Building blocks several traps share. (3 files)
+  spikes   Pop-up Spikes: a floor plate whose spikes go down, rattle, then up on a cycle.
+
+PUBLIC API
+## mod.rs
+  struct TrapsPlugin   impl Plugin · [no doc]
+  fn register<C: Component + DeserializeOwned>(app: &mut App, name: &'static str)
+      Registers a YAML component type whose spec deserializes straight into `C`.
+## saw.rs
+  pub(super) fn plugin(app: &mut App)   [no doc]
+  … 5 items more in 3 files: figure map src/traps/saw.rs (or --budget 0 for all)
+  test-only: TriggerPlate (shared::hazard::TriggerPlate)
+
+RELATIONS  (bevy pack)
+  … 4 lines more (--budget 0 for all)
+
+DEPENDENCIES
+  internal  core 2 · registry 2
+  external  bevy 6 · serde 3 · (tests) serde_yaml
+  used by   app
+
+CONTRACTS  (invariants and tests)
+  … 3 lines more (--budget 0 for all)
+  (+ 1 test without a doc line)
+
+DOC SECTIONS  Gotchas   (figure show crate::traps)
+RECIPES       howto add a trap
+UNDOCUMENTED  6 of 13 public items in this module (list: figure check src/traps)

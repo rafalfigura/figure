@@ -9,8 +9,10 @@
 //! - A hook blocks with exit code 2 and says why on stderr; Claude Code shows that to the agent.
 
 pub mod guard;
+pub mod init;
 pub mod mcp;
 mod pattern;
+mod reply;
 mod shell;
 
 use std::collections::BTreeSet;
@@ -23,7 +25,7 @@ use serde_json::Value;
 use crate::changes;
 use crate::commands;
 use crate::index::Index;
-use crate::project;
+use crate::{project, workspace};
 
 /// A Claude Code hook figure answers.
 #[derive(clap::ValueEnum, Clone, Copy, Debug)]
@@ -56,8 +58,10 @@ pub fn run(hook: Hook) -> (u8, String) {
 }
 
 /// `figure check --changed --strict` for the agent about to stop, on the files this session
-/// touched: work left uncommitted before it started is not its to document. Lets it stop the
-/// second time (`stop_hook_active`), so a gap it cannot fix never traps it.
+/// touched: work left uncommitted before it started is not its to document. Every package
+/// with a touched file is checked: the one around `cwd`, those of edited files, and from a
+/// workspace root its members. Lets it stop the second time (`stop_hook_active`), so a gap
+/// it cannot fix never traps it.
 fn stop(input: &Value) -> Option<String> {
     if input["stop_hook_active"].as_bool() == Some(true) {
         return None;
@@ -66,21 +70,48 @@ fn stop(input: &Value) -> Option<String> {
         .as_str()
         .map(PathBuf::from)
         .or_else(|| std::env::current_dir().ok())?;
-    let root = project::find_root(&cwd)?;
     let session = Session::read(Path::new(input["transcript_path"].as_str()?))?;
-    let index = Index::build(project::load(&root).ok()?).ok()?;
-    let mut changes = changes::since(&index, "HEAD").ok()?;
-    changes.paths.retain(|p| session.touched(&root, p));
-    changes.files.retain(|p, _| session.touched(&root, p));
-    if changes.paths.is_empty() {
-        return None;
+    let here = workspace::locate(&cwd);
+    let mut roots: BTreeSet<PathBuf> = here.package.into_iter().collect();
+    if let Some(ws) = here.workspace {
+        roots.extend(ws.members);
     }
-    let report = commands::check::run(&index, &Vec::new(), Some(&changes));
-    report.findings.then(|| {
+    for path in &session.edited {
+        roots.extend(path.parent().and_then(|p| workspace::locate(p).package));
+    }
+    let mut reports = Vec::new();
+    for root in roots {
+        let Some(mut index) = project::load(&root).ok().and_then(|p| Index::build(p).ok()) else {
+            continue;
+        };
+        index.see_from(&cwd);
+        let Ok(mut changes) = changes::since(&index, "HEAD") else {
+            continue;
+        };
+        changes
+            .paths
+            .retain(|p| session.touched(&root, &index.base, p));
+        changes
+            .files
+            .retain(|p, _| session.touched(&root, &index.base, p));
+        if changes.paths.is_empty() {
+            continue;
+        }
+        let report = commands::check::run(&index, &Vec::new(), Some(&changes));
+        if report.findings {
+            reports.push(format!(
+                "== {} ({})\n{}",
+                index.project.name,
+                index.package_dir(),
+                report.text
+            ));
+        }
+    }
+    (!reports.is_empty()).then(|| {
         format!(
             "figure check: document what this change added before you stop \
              (a `//!` line per new file, a `///` line per new or re-signed public item).\n{}",
-            report.text
+            reports.join("\n")
         )
     })
 }
@@ -128,8 +159,11 @@ impl Session {
         Some(session)
     }
 
-    /// True when `rel` (relative to `root`) was edited, or named by a shell command.
-    fn touched(&self, root: &Path, rel: &Path) -> bool {
-        self.edited.contains(&root.join(rel)) || self.commands.contains(&*rel.to_string_lossy())
+    /// True when `rel` (relative to `root`, which the agent sees as `base`) was edited, or
+    /// named by a shell command.
+    fn touched(&self, root: &Path, base: &Path, rel: &Path) -> bool {
+        self.edited.contains(&root.join(rel))
+            || self.commands.contains(&*rel.to_string_lossy())
+            || self.commands.contains(&*base.join(rel).to_string_lossy())
     }
 }

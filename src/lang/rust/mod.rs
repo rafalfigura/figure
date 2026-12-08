@@ -1,6 +1,7 @@
 //! The Rust adapter: tree-sitter-rust, module paths from the `src/` layout.
 
 mod items;
+mod macros;
 mod project;
 mod refs;
 mod resolve;
@@ -46,6 +47,14 @@ impl LanguageAdapter for Rust {
 
     fn load_project(&self, root: &Path, config: Config) -> Result<Project, String> {
         project::load(root, config)
+    }
+
+    fn package_ident(&self, name: &str) -> String {
+        name.replace('-', "_")
+    }
+
+    fn workspace_members(&self, dir: &Path) -> Option<Vec<std::path::PathBuf>> {
+        project::workspace_members(dir)
     }
 
     fn defines_dir(&self, file_name: &str) -> bool {

@@ -1,0 +1,2 @@
+--- stderr
+figure: nothing named Harn; close: Harm (figure find Harn searches text)

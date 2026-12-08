@@ -1,18 +1,26 @@
 //! `figure map <path>`: the L0 module manifest.
 
+use crate::commands::map_api;
 use crate::docs::{self, parse_module_doc};
 use crate::graph::{self, Graph};
-use crate::index::{Index, slash};
+use crate::index::Index;
 use crate::model::{ItemKind, ModPath, Vis};
 use crate::relations;
-use crate::render::{Out, aligned, count, item_line};
+use crate::render::{Budget, Out, aligned, count};
 
 /// Flags of `figure map`.
 pub struct Options {
     pub depth: usize,
     pub fields: bool,
     pub private: bool,
+    /// Print only the header and the public API (`--only api`), also at crate level.
+    pub only_api: bool,
+    /// Characters the API, relations and contracts sections may print together; 0 is all.
+    pub budget: usize,
 }
+
+/// The default `--budget`: about 2k tokens.
+pub const DEFAULT_BUDGET: usize = 8000;
 
 /// Renders the L0 manifest of `scope`.
 pub fn run(index: &Index, scope: &ModPath, opts: &Options) -> String {
@@ -45,17 +53,22 @@ pub fn run(index: &Index, scope: &ModPath, opts: &Options) -> String {
     let broken: Vec<String> = files
         .iter()
         .filter(|(_, f)| f.parse_errors)
-        .map(|(_, f)| slash(&f.path))
+        .map(|(_, f)| index.shown(&f.path))
         .collect();
     if !broken.is_empty() {
         out.field("WARNING", format!("syntax errors in {}", broken.join(", ")));
     }
 
+    let mut budget = Budget::new(opts.budget);
+    if opts.only_api {
+        map_api::section(index, scope, opts, &mut budget, &mut out);
+        return out.finish();
+    }
     tree_section(index, scope, opts.depth, &mut out);
-    api_section(index, scope, opts, &mut out);
-    relations_section(index, scope, &mut out);
+    map_api::section(index, scope, opts, &mut budget, &mut out);
+    relations_section(index, scope, &mut budget, &mut out);
     deps_section(index, &graph, scope, &mut out);
-    contracts_section(index, scope, &doc, &mut out);
+    contracts_section(index, scope, &doc, &mut budget, &mut out);
 
     out.blank();
     let other: Vec<&str> = doc
@@ -143,69 +156,7 @@ fn tree_section(index: &Index, scope: &[String], depth: usize, out: &mut Out) {
     }
 }
 
-fn api_section(index: &Index, scope: &[String], opts: &Options, out: &mut Out) {
-    out.blank();
-    out.line("PUBLIC API");
-    let min_vis = if opts.private {
-        Vis::Private
-    } else {
-        Vis::Restricted
-    };
-    let mut test_only = Vec::new();
-    let files = index
-        .files_in(scope)
-        .filter(|(_, f)| f.module.len() <= scope.len() + opts.depth);
-    for (_, file) in files {
-        let items: Vec<_> = file.visible_items().filter(|i| i.vis >= min_vis).collect();
-        test_only.extend(
-            file.items
-                .iter()
-                .filter(|i| i.test_only && !i.hidden)
-                .map(|i| {
-                    format!(
-                        "{} ({})",
-                        i.name,
-                        i.signature.trim_start_matches("use ").trim_end_matches(';')
-                    )
-                }),
-        );
-        if items.is_empty() {
-            continue;
-        }
-        let rel = match index.module_dir(scope) {
-            Some(dir) => file
-                .path
-                .strip_prefix(dir)
-                .unwrap_or(&file.path)
-                .to_path_buf(),
-            None => file.path.file_name().map(Into::into).unwrap_or_default(),
-        };
-        out.line(format!("## {}", slash(&rel)));
-        for item in items {
-            out.line(format!("  {}", item_line(index, file, item)));
-            if item.kind != ItemKind::Use
-                && let Some(summary) = docs::summary(&item.doc)
-            {
-                out.line(format!("      {summary}"));
-                for fact in docs::facts(&item.doc, &index.project.config.docs.fact_prefixes) {
-                    if !summary.contains(fact) {
-                        out.line(format!("      {fact}"));
-                    }
-                }
-            }
-            if opts.fields {
-                for f in &item.fields {
-                    out.line(format!("      · {f}"));
-                }
-            }
-        }
-    }
-    if !test_only.is_empty() {
-        out.line(format!("  test-only: {}", test_only.join(" · ")));
-    }
-}
-
-fn relations_section(index: &Index, scope: &[String], out: &mut Out) {
+fn relations_section(index: &Index, scope: &[String], budget: &mut Budget, out: &mut Out) {
     let rels: Vec<_> = relations::extract(index)
         .into_iter()
         .filter(|r| index.files[r.file].module.starts_with(scope))
@@ -230,7 +181,20 @@ fn relations_section(index: &Index, scope: &[String], out: &mut Out) {
             _ => rows.push((r.owner, text)),
         }
     }
-    for l in aligned(&rows, "  ") {
+    emit(aligned(&rows, "  "), budget, out);
+}
+
+/// Prints `lines` while they fit in `budget`, then how many did not.
+fn emit(lines: Vec<String>, budget: &mut Budget, out: &mut Out) {
+    let total = lines.len();
+    for (n, l) in lines.into_iter().enumerate() {
+        if !budget.spend(std::slice::from_ref(&l)) {
+            out.line(format!(
+                "  … {} more (--budget 0 for all)",
+                count(total - n, "line")
+            ));
+            return;
+        }
         out.line(l);
     }
 }
@@ -297,7 +261,13 @@ fn group_counts(
         .collect()
 }
 
-fn contracts_section(index: &Index, scope: &[String], doc: &docs::ModuleDoc, out: &mut Out) {
+fn contracts_section(
+    index: &Index,
+    scope: &[String],
+    doc: &docs::ModuleDoc,
+    budget: &mut Budget,
+    out: &mut Out,
+) {
     let mut rows: Vec<(String, String)> = Vec::new();
     let mut undocumented = 0;
     for (_, file) in index.files_in(scope) {
@@ -320,15 +290,12 @@ fn contracts_section(index: &Index, scope: &[String], doc: &docs::ModuleDoc, out
     }
     out.blank();
     out.line("CONTRACTS  (invariants and tests)");
-    for l in invariants {
-        out.line(format!(
-            "  invariant  {}",
-            l.trim().trim_start_matches("- ")
-        ));
-    }
-    for l in aligned(&rows, "  ") {
-        out.line(l);
-    }
+    let mut lines: Vec<String> = invariants
+        .iter()
+        .map(|l| format!("  invariant  {}", l.trim().trim_start_matches("- ")))
+        .collect();
+    lines.extend(aligned(&rows, "  "));
+    emit(lines, budget, out);
     if undocumented > 0 {
         out.line(format!(
             "  (+ {} without a doc line)",

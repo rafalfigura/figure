@@ -23,13 +23,11 @@ impl Out {
         }
     }
 
-    /// A `LABEL    value` line with the label padded to a fixed width.
+    /// A `LABEL    value` line with the label padded to a fixed width; a longer label is
+    /// still kept a space apart from its value.
     pub fn field(&mut self, label: &str, value: impl AsRef<str>) {
-        self.line(format!(
-            "{label:<width$}{}",
-            value.as_ref(),
-            width = LABEL_WIDTH
-        ));
+        let width = LABEL_WIDTH.max(label.chars().count() + 1);
+        self.line(format!("{label:<width$}{}", value.as_ref()));
     }
 
     /// The text, ending in exactly one newline.
@@ -40,6 +38,36 @@ impl Out {
         let mut s = self.lines.join("\n");
         s.push('\n');
         s
+    }
+}
+
+/// A limit on the characters some sections of an output may print.
+pub struct Budget {
+    left: Option<usize>,
+}
+
+impl Budget {
+    /// A budget of `chars` characters; 0 is no limit.
+    pub fn new(chars: usize) -> Budget {
+        Budget {
+            left: (chars > 0).then_some(chars),
+        }
+    }
+
+    /// Spends `lines`' characters when they fit, else spends nothing and says false; once
+    /// something did not fit, nothing does.
+    pub fn spend(&mut self, lines: &[String]) -> bool {
+        let Some(left) = self.left else {
+            return true;
+        };
+        let n: usize = lines.iter().map(|l| l.chars().count() + 1).sum();
+        if n <= left {
+            self.left = Some(left - n);
+            true
+        } else {
+            self.left = Some(0);
+            false
+        }
     }
 }
 

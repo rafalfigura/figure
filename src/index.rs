@@ -20,6 +20,9 @@ pub struct Index {
     pub modules: BTreeSet<ModPath>,
     /// Id of the language adapter that parsed the files.
     pub language: &'static str,
+    /// The project root as seen from where the user stands (`crates/model`, `../model`);
+    /// empty when the user stands at or inside the root. Printed paths start with it.
+    pub base: PathBuf,
 }
 
 impl Index {
@@ -65,6 +68,7 @@ impl Index {
             })
             .collect();
         files.sort_by(|a, b| a.path.cmp(&b.path));
+        crate::generated::add_macro_items(&mut files, &project.config);
         let mut modules = BTreeSet::new();
         for file in &files {
             for n in 0..=file.module.len() {
@@ -76,6 +80,7 @@ impl Index {
             files,
             modules,
             language: adapter.id(),
+            base: PathBuf::new(),
         })
     }
 
@@ -95,8 +100,52 @@ impl Index {
         self.files.iter().find(|f| f.module == module)
     }
 
+    /// Sets [`Index::base`] from the current directory.
+    pub fn see_from(&mut self, cwd: &Path) {
+        let (Ok(cwd), Ok(root)) = (cwd.canonicalize(), self.project.root.canonicalize()) else {
+            return;
+        };
+        if cwd.starts_with(&root) {
+            self.base = PathBuf::new();
+            return;
+        }
+        let common = cwd
+            .components()
+            .zip(root.components())
+            .take_while(|(a, b)| a == b)
+            .count();
+        let mut base: PathBuf = cwd.components().skip(common).map(|_| "..").collect();
+        base.extend(root.components().skip(common));
+        self.base = base;
+    }
+
+    /// The project root as the user can type it: [`Index::base`], or `.`.
+    pub fn package_dir(&self) -> String {
+        if self.base.as_os_str().is_empty() {
+            ".".to_string()
+        } else {
+            slash(&self.base)
+        }
+    }
+
+    /// A path relative to the project root, as the user can type it: [`Index::base`] first.
+    pub fn shown(&self, path: &Path) -> String {
+        slash(&self.base.join(path))
+    }
+
     /// Display location of a module: `src/traps/` for a directory module, the file otherwise.
     pub fn module_location(&self, module: &[String]) -> String {
+        let at = self.module_location_in_root(module);
+        if self.base.as_os_str().is_empty() {
+            at
+        } else if at == "./" {
+            format!("{}/", slash(&self.base))
+        } else {
+            format!("{}/{at}", slash(&self.base))
+        }
+    }
+
+    fn module_location_in_root(&self, module: &[String]) -> String {
         match self.root_file(module) {
             Some(f) if module.is_empty() => {
                 let dir = slash(f.path.parent().unwrap_or(Path::new("")));
@@ -239,6 +288,7 @@ pub mod testing {
             files,
             project,
             language: "rust",
+            base: PathBuf::new(),
         }
     }
 }

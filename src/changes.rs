@@ -111,9 +111,25 @@ pub fn since(index: &Index, base: &str) -> Result<ChangeSet, String> {
     })
 }
 
-/// Runs `git -C root args...`, returning stdout or stderr as the error.
+/// Variables that tell git where the repository is. Git exports them to hooks (`GIT_DIR`,
+/// `GIT_INDEX_FILE`); with `GIT_DIR` set and no work tree, git takes the current directory,
+/// the crate, as the top of the work tree and every path seems to differ from the base.
+const LOCATING_VARS: [&str; 5] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_PREFIX",
+    "GIT_COMMON_DIR",
+];
+
+/// Runs `git -C root args...`, returning stdout or stderr as the error. The repository is
+/// found from `root` alone, whatever the caller's environment says.
 fn git(root: &Path, args: &[&str]) -> Result<String, String> {
-    let out = Command::new("git")
+    let mut cmd = Command::new("git");
+    for var in LOCATING_VARS {
+        cmd.env_remove(var);
+    }
+    let out = cmd
         .arg("-C")
         .arg(root)
         .args(args)
