@@ -7,6 +7,7 @@ use std::process::{Command, Output};
 
 fn figure(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_figure"))
+        .env("FIGURE_NO_UPDATE_CHECK", "1")
         .args(args)
         .current_dir(dir)
         .output()
@@ -101,6 +102,7 @@ fn changed_ignores_hook_git_dir() {
     )
     .unwrap();
     let out = Command::new(env!("CARGO_BIN_EXE_figure"))
+        .env("FIGURE_NO_UPDATE_CHECK", "1")
         .args([
             "check",
             "--changed",
@@ -131,6 +133,7 @@ fn changed_ignores_hook_git_dir() {
 fn piped(dir: &Path, args: &[&str], stdin: &str) -> (i32, String) {
     use std::io::Write;
     let mut child = Command::new(env!("CARGO_BIN_EXE_figure"))
+        .env("FIGURE_NO_UPDATE_CHECK", "1")
         .args(args)
         .current_dir(dir)
         .stdin(std::process::Stdio::piped())

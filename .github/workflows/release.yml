@@ -4,7 +4,9 @@ name: release
 # conventional commits). Merging it makes release-please create a *draft* release; the
 # build jobs then compile figure for every platform, and only when all of them succeed
 # does `publish` attach the binaries and publish the release (which creates the tag).
-# install.sh downloads those binaries. Everything runs in this one workflow because
+# `force-tag-creation` tags the draft at once: without the tag, release-please's next run
+# in this same workflow cannot find the release and proposes the whole history as 0.1.0.
+# install.sh and `figure update` download those binaries. Everything runs in this one workflow because
 # releases created with GITHUB_TOKEN do not trigger other workflows.
 #
 # Re-run for an existing tag (e.g. a release whose build failed): Actions -> release ->

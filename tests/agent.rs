@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 /// Runs figure in `dir` with `stdin`: (exit code, stdout, stderr).
 fn piped(dir: &Path, args: &[&str], stdin: &str) -> (i32, String, String) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_figure"))
+        .env("FIGURE_NO_UPDATE_CHECK", "1")
         .args(args)
         .current_dir(dir)
         .stdin(Stdio::piped())

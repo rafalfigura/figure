@@ -17,6 +17,7 @@ mod project;
 mod relations;
 mod render;
 mod resolve;
+mod update;
 mod workspace;
 
 use std::path::{Path, PathBuf};
@@ -125,6 +126,20 @@ enum Command {
         #[arg(long, value_name = "REF", num_args = 0..=1, default_missing_value = "HEAD")]
         changed: Option<String>,
     },
+    /// Install the latest release over this binary. Other commands say, at most once a day
+    /// on stderr, when one is out (FIGURE_NO_UPDATE_CHECK=1 turns that off).
+    #[command(visible_alias = "autoupdate")]
+    Update {
+        /// Only say whether a newer release is out.
+        #[arg(long)]
+        check: bool,
+        /// Reinstall even when this is the latest release.
+        #[arg(long)]
+        force: bool,
+        /// Refresh the cached latest version and exit (what the background check runs).
+        #[arg(long, hide = true)]
+        refresh: bool,
+    },
 }
 
 /// A section `map --only` prints.
@@ -136,6 +151,13 @@ enum Section {
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    if !matches!(
+        cli.command,
+        Command::Hook { .. } | Command::Mcp | Command::Update { .. }
+    ) && let Some(notice) = update::notice()
+    {
+        eprint!("{notice}");
+    }
     if let Command::Hook { hook } = cli.command {
         let (code, message) = agent::run(hook);
         eprint!("{message}");
@@ -164,6 +186,17 @@ fn run(cli: Cli) -> Result<(String, u8), String> {
             return Ok((String::new(), 0));
         }
         Command::Init { agent } => return Ok((agent::init::run(*agent)?, 0)),
+        Command::Update {
+            check,
+            force,
+            refresh,
+        } => {
+            if *refresh {
+                update::refresh();
+                return Ok((String::new(), 0));
+            }
+            return Ok((update::run(*check, *force)?, 0));
+        }
         Command::Hook { .. } => return Err("figure hook runs from main".into()),
     };
     let at = open(cli.root.as_deref(), hint)?;
@@ -279,7 +312,7 @@ fn run(cli: Cli) -> Result<(String, u8), String> {
             let report = commands::check::run(index, &scope, changes.as_ref());
             (report.text, u8::from(strict && report.findings))
         }
-        Command::Mcp | Command::Hook { .. } | Command::Init { .. } => {
+        Command::Mcp | Command::Hook { .. } | Command::Init { .. } | Command::Update { .. } => {
             unreachable!("handled before indexing")
         }
     })

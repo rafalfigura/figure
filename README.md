@@ -5,8 +5,11 @@ what an agent would otherwise learn by opening whole files: a module's purpose, 
 public API, what it wires up, what it depends on, the rules its tests guard, and the
 hand-written "how to" recipes that live next to the code.
 
-No AI, no network, no stored state: each command parses the files live (the whole
-58k-line crate it was tried on takes about 0.2 s) and exits.
+No AI and no network on the code path: each command parses the files live (the whole
+58k-line crate it was tried on takes about 0.2 s) and exits. The one exception is a release
+check: at most once a day a background `figure update --refresh` asks GitHub for the latest
+release, and the next run says on stderr when a newer one is out (`FIGURE_NO_UPDATE_CHECK=1`
+or `CI` turns it off; it never runs under `hook` or `mcp`).
 
 ## Install
 
@@ -36,6 +39,7 @@ is through the contract first.
 | `figure check [path]` | Files without a module doc, undocumented public items, broken doc links. `--strict` exits 1 on any. `--changed [REF]` checks only what changed since a git revision (default `HEAD`). |
 | `figure mcp` | Serves `map`, `deps`, `show`, `find`, `howto` and `check` as MCP tools on stdin/stdout; each takes an optional `root` (see [For agents](#for-agents)). |
 | `figure init claude` | Adds figure's hooks to `.claude/settings.json`: a `SessionStart` install, the guard and the stop check. Running it again changes nothing. |
+| `figure update` | Installs the latest release over the running binary (sha256 checked, needs `curl` and `tar`). `--check` only says whether one is out; `--force` reinstalls. Alias: `figure autoupdate`. |
 | `figure hook guard\|stop` | Answers a Claude Code hook: JSON on stdin, exit 2 with a message to block (see [For agents](#for-agents)). |
 
 `<path>` is a directory, a `.rs` file, or a module path (`crate::commands`, `commands::howto`).
