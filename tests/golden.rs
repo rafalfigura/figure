@@ -70,6 +70,7 @@ fn run_cases(language: &str, cases: &[(&str, &[&str])]) {
     let mut failures = Vec::new();
     for (name, args) in cases {
         let output = Command::new(env!("CARGO_BIN_EXE_figure"))
+            .env("FIGURE_NO_UPDATE_CHECK", "1")
             .args(*args)
             .current_dir(&dir)
             .output()

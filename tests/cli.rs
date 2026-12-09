@@ -7,6 +7,7 @@ use std::process::{Command, Output};
 
 fn figure(dir: &Path, args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_figure"))
+        .env("FIGURE_NO_UPDATE_CHECK", "1")
         .args(args)
         .current_dir(dir)
         .output()
