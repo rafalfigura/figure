@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.5.0](https://github.com/rafalfigura/figure/compare/v0.4.0...v0.5.0) (2026-12-09)
+
+
+### Features
+
+* daily release check and `figure update` self-update ([2de17ed](https://github.com/rafalfigura/figure/commit/2de17ed6974d72e6eb3a319349b2fec140f58ee0))
+* daily release check and figure update self-update ([#16](https://github.com/rafalfigura/figure/issues/16)) ([2de17ed](https://github.com/rafalfigura/figure/commit/2de17ed6974d72e6eb3a319349b2fec140f58ee0))
+
+
+### Bug Fixes
+
+* **release:** set force-tag-creation so release-please finds draft ([2de17ed](https://github.com/rafalfigura/figure/commit/2de17ed6974d72e6eb3a319349b2fec140f58ee0))
+
 ## [0.4.0](https://github.com/rafalfigura/figure/compare/v0.3.0...v0.4.0) (2026-12-08)
 
 
